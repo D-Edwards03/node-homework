@@ -27,15 +27,15 @@ async function register(req, res, next) {
     });
   }
 
-  value.hashed_password = await hashPassword(value.password);
+  value.hashedPassword = await hashPassword(value.password);
   delete value.password;
 
-  const { name, email, hashed_password } = value;
+  const { name, email, hashedPassword } = value;
 
   let user = null;
   try {
     user = await prisma.user.create({
-      data: { name, email, hashed_password },
+      data: { name, email, hashedPassword },
       select: { name: true, email: true, id: true }
     });
   } catch (err) {
@@ -70,7 +70,7 @@ async function logon(req, res, next) {
       return res.status(401).json({ error: "Invalid email or password" });
     }
 
-    const goodCredentials = await comparePassword(password, user.hashed_password);
+    const goodCredentials = await comparePassword(password, user.hashedPassword);
 
     if (!goodCredentials) {
       return res.status(401).json({ error: "Invalid email or password" });
