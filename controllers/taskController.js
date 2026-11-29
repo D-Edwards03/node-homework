@@ -1,5 +1,5 @@
 const { taskSchema, patchTaskSchema } = require("../validation/taskSchema");
-const pool = require("../db/pg-pool");
+const prisma = require("../db/prisma");
 
 const taskCounter = (() => {
   let lastTaskNumber = 0;
@@ -9,7 +9,13 @@ const taskCounter = (() => {
   };
 })();
 
-const create = async (req, res) => {
+const formatTask = (task) => ({
+  id: task.id,
+  title: task.title,
+  isCompleted: task.is_completed,
+});
+
+const create = async (req, res, next) => {
   // Ensure req.body is an object before validating
   if (!req.body) req.body = {};
 
@@ -23,22 +29,33 @@ const create = async (req, res) => {
     });
   }
 
-  const result = await pool.query(
-    `INSERT INTO tasks (title, is_completed, user_id)
-     VALUES ($1, $2, $3) RETURNING id, title, is_completed AS "isCompleted"`,
-    [value.title, value.isCompleted, global.user_id]
-  );
+  try {
+    const task = await prisma.task.create({
+      data: {
+        title: value.title,
+        is_completed: value.isCompleted,
+        user_id: global.user_id,
+      },
+      select: {
+        id: true,
+        title: true,
+        is_completed: true,
+      },
+    });
 
-  const task = result.rows[0];
-  res.status(201).json(task);
+    return res.status(201).json(formatTask(task));
+  } catch (err) {
+    return next(err);
+  }
 };
 
 const index = async (req, res) => {
-  const result = await pool.query(
-    'SELECT id, title, is_completed AS "isCompleted" FROM tasks WHERE user_id = $1',
-    [global.user_id]
-  );
-  const tasks = result.rows;
+  const tasks = await prisma.task.findMany({
+    where: {
+      user_id: global.user_id, // only the tasks for this user!
+    },
+    select: { title: true, is_completed: true, id: true },
+  });
 
   // Return 404 if the user has no tasks
   if (tasks.length === 0) {
@@ -46,33 +63,42 @@ const index = async (req, res) => {
   }
 
   // Return 200 and an array of tasks
-  res.status(200).json(tasks);
+  res.status(200).json(tasks.map(formatTask));
 };
 
-const show = async (req, res) => {
-  const taskId = parseInt(req.params?.id);
+const show = async (req, res, next) => {
+  const id = parseInt(req.params?.id);
 
-  if (!taskId) {
+  if (!id) {
     return res.status(400).json({
       message: "The task ID passed is not valid.",
     });
   }
 
-  const result = await pool.query(
-    'SELECT id, title, is_completed AS "isCompleted" FROM tasks WHERE id = $1 AND user_id = $2',
-    [taskId, global.user_id]
-  );
+  try {
+    const task = await prisma.task.findUnique({
+      where: {
+        id,
+        user_id: global.user_id,
+      },
+      select: {
+        id: true,
+        title: true,
+        is_completed: true,
+      },
+    });
 
-  const task = result.rows[0];
+    if (!task) {
+      return res.status(404).json({ message: "Task not found." });
+    }
 
-  if (!task) {
-    return res.status(404).json({ message: "Task not found." });
+    return res.status(200).json(formatTask(task));
+  } catch (err) {
+    return next(err);
   }
-
-  res.status(200).json(task);
 };
 
-const update = async (req, res) => {
+const update = async (req, res, next) => {
   if (!req.body) req.body = {};
 
   // Validate req.body with patchTaskSchema first
@@ -85,65 +111,74 @@ const update = async (req, res) => {
     });
   }
 
-  const taskId = parseInt(req.params?.id);
-  if (!taskId) {
+  const id = parseInt(req.params?.id);
+  if (!id) {
     return res.status(400).json({
       message: "The task ID passed is not valid.",
     });
   }
 
-  let keys = Object.keys(taskChange);
-  if (keys.length === 0) {
+  if (Object.keys(taskChange).length === 0) {
     return res.status(400).json({
       message: "No valid fields provided for update.",
     });
   }
 
-  keys = keys.map((key) => (key === "isCompleted" ? "is_completed" : key));
-  const setClauses = keys.map((key, i) => `${key} = $${i + 1}`).join(", ");
-  const idParm = `$${keys.length + 1}`;
-  const userParm = `$${keys.length + 2}`;
+  // Map camelCase isCompleted from Joi to snake_case is_completed in schema.prisma
+  const data = {};
+  if (taskChange.title !== undefined) data.title = taskChange.title;
+  if (taskChange.isCompleted !== undefined) data.is_completed = taskChange.isCompleted;
 
-  const result = await pool.query(
-    `UPDATE tasks SET ${setClauses}
-     WHERE id = ${idParm} AND user_id = ${userParm}
-     RETURNING id, title, is_completed AS "isCompleted"`,
-    [...Object.values(taskChange), taskId, global.user_id]
-  );
+  try {
+    const task = await prisma.task.update({
+      data,
+      where: {
+        id,
+        user_id: global.user_id,
+      },
+      select: { title: true, is_completed: true, id: true },
+    });
 
-  const updatedTask = result.rows[0];
-
-  // Return 404 if no matching task exists for this user
-  if (!updatedTask) {
-    return res.status(404).json({ message: "Task not found." });
+    return res.status(200).json(formatTask(task));
+  } catch (err) {
+    if (err.code === "P2025") {
+      return res.status(404).json({ message: "The task was not found." });
+    } else {
+      return next(err); // pass other errors to the global error handler
+    }
   }
-
-  res.status(200).json(updatedTask);
 };
 
-const deleteTask = async (req, res) => {
-  const taskId = parseInt(req.params?.id);
+const deleteTask = async (req, res, next) => {
+  const id = parseInt(req.params?.id);
 
-  if (!taskId) {
+  if (!id) {
     return res.status(400).json({
       message: "The task ID passed is not valid.",
     });
   }
 
-  const result = await pool.query(
-    `DELETE FROM tasks
-     WHERE id = $1 AND user_id = $2
-     RETURNING id, title, is_completed AS "isCompleted"`,
-    [taskId, global.user_id]
-  );
+  try {
+    const deletedTask = await prisma.task.delete({
+      where: {
+        id,
+        user_id: global.user_id,
+      },
+      select: {
+        id: true,
+        title: true,
+        is_completed: true,
+      },
+    });
 
-  const deletedTask = result.rows[0];
-
-  if (!deletedTask) {
-    return res.status(404).json({ message: "Task not found." });
+    return res.status(200).json(formatTask(deletedTask));
+  } catch (err) {
+    if (err.code === "P2025") {
+      return res.status(404).json({ message: "Task not found." });
+    } else {
+      return next(err);
+    }
   }
-
-  res.status(200).json(deletedTask);
 };
 
 module.exports = {
