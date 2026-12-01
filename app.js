@@ -2,6 +2,7 @@ require("dotenv").config();
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
+const { xss } = require("express-xss-sanitizer");
 const rateLimiter = require("express-rate-limit");
 
 const app = express();
@@ -29,6 +30,16 @@ app.use(
 app.use(helmet());
 app.use(express.json());
 app.use(cookieParser());
+
+app.use((req, res, next) => {
+  Object.defineProperty(req, "query", {
+    value: { ...req.query },
+    writable: true,
+    configurable: true,
+  });
+  next();
+});
+app.use(xss());
 
 // Routes
 app.get("/", (req, res) => {
