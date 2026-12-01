@@ -86,10 +86,6 @@ const index = async (req, res, next) => {
       }),
     ]);
 
-    if (tasks.length === 0) {
-      return res.status(404).json({ message: "No tasks found for this user." });
-    }
-
     const pages = Math.ceil(totalTasks / limit);
     const pagination = {
       page,
