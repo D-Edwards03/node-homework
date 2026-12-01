@@ -1,5 +1,12 @@
+require("dotenv").config();
 const express = require("express");
+const cookieParser = require("cookie-parser");
+const helmet = require("helmet");
+const rateLimiter = require("express-rate-limit");
+
 const app = express();
+app.set("trust proxy", 1);
+
 const prisma = require("./db/prisma");
 
 // Import routers and middlewares
@@ -9,14 +16,19 @@ const taskRouter = require("./routes/taskRoutes");
 const analyticsRouter = require("./routes/analyticsRoutes");
 const notFound = require("./middleware/not-found");
 const errorHandler = require("./middleware/error-handler");
-const authMiddleware = require("./middleware/auth");
+const jwtMiddleware = require("./middleware/jwtMiddleware");
 
 
-// Initialize globals
-global.user_id = null;
-
-// Body parsing middleware
+// Security, body parsing, & cookie middleware
+app.use(
+  rateLimiter({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 100, // limit each IP to 100 requests per windowMs
+  }),
+);
+app.use(helmet());
 app.use(express.json());
+app.use(cookieParser());
 
 // Routes
 app.get("/", (req, res) => {
@@ -40,8 +52,8 @@ app.post("/testpost", (req, res) => {
 
 app.use("/api", timeRouter);
 app.use("/api/users", userRouter);
-app.use("/api/tasks", authMiddleware, taskRouter);
-app.use("/api/analytics", authMiddleware, analyticsRouter);
+app.use("/api/tasks", jwtMiddleware, taskRouter);
+app.use("/api/analytics", jwtMiddleware, analyticsRouter);
 
 app.use(notFound);
 app.use(errorHandler);
