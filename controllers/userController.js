@@ -220,13 +220,25 @@ async function googleLogon(req, res, next) {
 
     if (!user) {
       const placeholderHash = await hashPassword(randomUUID());
-      user = await prisma.user.create({
-        data: {
-          email,
-          name,
-          hashedPassword: placeholderHash,
-        },
-        select: { id: true, name: true, email: true },
+      user = await prisma.$transaction(async (tx) => {
+        const newUser = await tx.user.create({
+          data: {
+            email,
+            name,
+            hashedPassword: placeholderHash,
+          },
+          select: { id: true, name: true, email: true },
+        });
+
+        await tx.task.createMany({
+          data: [
+            { title: "Complete your profile", userId: newUser.id, priority: "medium" },
+            { title: "Add your first task", userId: newUser.id, priority: "high" },
+            { title: "Explore the app", userId: newUser.id, priority: "low" },
+          ],
+        });
+
+        return newUser;
       });
     }
 
