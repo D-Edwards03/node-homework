@@ -181,9 +181,10 @@ async function logon(req, res, next) {
 };
 
 async function googleLogon(req, res, next) {
-  const { authorizationCode } = req.body || {};
+  const { authorizationCode, code } = req.body || {};
+  const authCode = code || authorizationCode;
 
-  if (!authorizationCode) {
+  if (!authCode) {
     return res.status(400).json({ message: "Missing authorizationCode" });
   }
 
@@ -194,7 +195,7 @@ async function googleLogon(req, res, next) {
       "postmessage",
     );
 
-    const { tokens } = await client.getToken(authorizationCode);
+    const { tokens } = await client.getToken(authCode);
     if (!tokens.id_token) {
       return res.status(401).json({ message: "Google authentication failed" });
     }
