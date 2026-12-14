@@ -6,6 +6,7 @@ const util = require("util");
 const scrypt = util.promisify(crypto.scrypt);
 const prisma = require("../db/prisma");
 const { StatusCodes } = require("http-status-codes");
+const { OAuth2Client } = require("google-auth-library");
 
 const cookieFlags = (req) => {
   return {
@@ -179,6 +180,67 @@ async function logon(req, res, next) {
   }
 };
 
+async function googleLogon(req, res, next) {
+  const { authorizationCode } = req.body || {};
+
+  if (!authorizationCode) {
+    return res.status(400).json({ message: "Missing authorizationCode" });
+  }
+
+  try {
+    const client = new OAuth2Client(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET,
+      "postmessage",
+    );
+
+    const { tokens } = await client.getToken(authorizationCode);
+    if (!tokens.id_token) {
+      return res.status(401).json({ message: "Google authentication failed" });
+    }
+
+    const ticket = await client.verifyIdToken({
+      idToken: tokens.id_token,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+
+    const payload = ticket.getPayload();
+    if (!payload || !payload.email || payload.email_verified === false) {
+      return res.status(401).json({ message: "Google account email not verified" });
+    }
+
+    const email = payload.email.toLowerCase();
+    const name = payload.name || email.split("@")[0];
+
+    let user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, name: true, email: true },
+    });
+
+    if (!user) {
+      const placeholderHash = await hashPassword(randomUUID());
+      user = await prisma.user.create({
+        data: {
+          email,
+          name,
+          hashedPassword: placeholderHash,
+        },
+        select: { id: true, name: true, email: true },
+      });
+    }
+
+    const csrfToken = setJwtCookie(req, res, user);
+
+    return res.status(200).json({
+      name: user.name,
+      email: user.email,
+      csrfToken,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
 function logoff (req, res) {
     res.clearCookie("jwt", cookieFlags(req));
     return res.sendStatus(200);
@@ -230,6 +292,7 @@ const show = async (req, res, next) => {
 module.exports = {
     register,
     logon,
+    googleLogon,
     logoff,
     show,
 }
