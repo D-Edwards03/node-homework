@@ -1,1 +1,49 @@
 URL for my deployed application: https://node-homework-dae.onrender.com
+
+Overview
+This is a Node.js, Express, and Prisma REST API backed by a PostgreSQL database hosted on Neon and deployed on Render. It provides user authentication (JWT in httpOnly/SameSite:Strict cookies paired with per-session CSRF tokens, salted crypto.scrypt password hashing, Joi validation, and Google reCAPTCHA v2) along with user-scoped task management.
+
+Extra Features & How to Test Them
+
+Note on Authentication & CSRF:
+- All /api/tasks and /api/analytics routes require an authenticated session cookie (jwt).
+- Mutating requests (POST, PATCH, DELETE) on protected routes also require the `X-CSRF-Token` header set to the `csrfToken` value returned by /api/users/register, /api/users/logon, or /api/users/googleLogon.
+
+1. Google OAuth Sign-In (POST /api/users/googleLogon)
+- Exchanges a Google OAuth authorization code (`code` or `authorizationCode`) using `google-auth-library` (`postmessage` flow), verifies the Google ID token and email, finds or creates the user in PostgreSQL (initializing new users with 3 starter tasks inside an atomic Prisma transaction), and issues the same `jwt` cookie and `csrfToken` as standard logon.
+- Note for reviewers: First-time accounts created via Google OAuth are generated with a random placeholder hashed password, so those accounts are Google-only and cannot sign in via the email/password `/api/users/logon` endpoint.
+- How to test:
+  * Via the React front end (`node-essentials-front-end` with `VITE_TARGET="https://node-homework-dae.onrender.com"`): Click "Logon with Google" on the home screen.
+  * Direct API request:
+    POST https://node-homework-dae.onrender.com/api/users/googleLogon
+    Content-Type: application/json
+    Body: { "code": "<GOOGLE_AUTH_CODE>" }
+
+2. Task Pagination, Search Filtering, Sorting & Priorities (GET /api/tasks)
+- Supports paginated task retrieval (`page`, `limit` from 1–100), case-insensitive title search (`find`), sorting (`sortBy`, `sortDirection`), and task priority levels (`low`, `medium`, `high`, default `medium`). Returns pagination metadata (`page`, `limit`, `total`, `pages`, `hasNext`, `hasPrev`).
+- Sample request (authenticated):
+  GET https://node-homework-dae.onrender.com/api/tasks?page=1&limit=5&find=task&sortBy=createdAt&sortDirection=desc
+
+3. Bulk Task Creation (POST /api/tasks/bulk)
+- Validates an array of task objects (`{ tasks: [...] }`) with Joi and inserts all tasks for the authenticated user in a single `prisma.task.createMany` operation.
+- Sample request (authenticated, with `X-CSRF-Token` header):
+  POST https://node-homework-dae.onrender.com/api/tasks/bulk
+  Content-Type: application/json
+  X-CSRF-Token: <CSRF_TOKEN>
+  Body:
+  {
+    "tasks": [
+      { "title": "Review API docs", "priority": "high" },
+      { "title": "Write integration tests", "priority": "medium" }
+    ]
+  }
+
+4. Analytics & Raw SQL Relevance Search Endpoints (/api/analytics)
+- Protected by `authMiddleware`, providing user task metrics, user summary statistics, and parameterized PostgreSQL `$queryRaw` search ordered by match relevance:
+  * GET /api/analytics/user/:id — Returns task completion stats and breakdowns for the authenticated user (`:id` must match the logged-in user).
+  * GET /api/analytics/users — Returns user statistics across accounts (excluding sensitive fields like `hashedPassword`).
+  * GET /api/analytics/search?q=<term> — Performs a parameterized raw SQL search across the user's tasks ranked by relevance.
+- Sample requests (authenticated):
+  GET https://node-homework-dae.onrender.com/api/analytics/user/1
+  GET https://node-homework-dae.onrender.com/api/analytics/users
+  GET https://node-homework-dae.onrender.com/api/analytics/search?q=profile
